@@ -41,6 +41,7 @@ class ReceiptNoteReportService extends BaseService implements ReceiptNoteReportS
 
         $query = Voucher::with($this->defaultResource)
             ->where('voucher_type_id', 2002)
+            ->notVoided()
             ->where('fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date]);
 
@@ -87,6 +88,7 @@ class ReceiptNoteReportService extends BaseService implements ReceiptNoteReportS
         }
 
         $query = Voucher::where('vouchers.voucher_type_id', 2002)
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('voucher_entries', 'vouchers.id', '=', 'voucher_entries.voucher_id')
@@ -121,6 +123,7 @@ class ReceiptNoteReportService extends BaseService implements ReceiptNoteReportS
         }
 
         $query = Voucher::where('vouchers.voucher_type_id', 2002)
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('voucher_entries', 'vouchers.id', '=', 'voucher_entries.voucher_id')
@@ -151,6 +154,9 @@ class ReceiptNoteReportService extends BaseService implements ReceiptNoteReportS
 
         $query = DB::table('vouchers')
             ->where('vouchers.voucher_type_id', 2002)
+            // Voided receipt notes are cancelled by a reversal of another type,
+            // so this report must skip them to keep its totals correct.
+            ->where('vouchers.status', '!=', 'void')
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('stock_journals', 'vouchers.stock_journal_id', '=', 'stock_journals.id')
@@ -185,6 +191,9 @@ class ReceiptNoteReportService extends BaseService implements ReceiptNoteReportS
 
         $query = DB::table('vouchers')
             ->where('vouchers.voucher_type_id', 2002)
+            // Voided receipt notes are cancelled by a reversal of another type,
+            // so this report must skip them to keep its totals correct.
+            ->where('vouchers.status', '!=', 'void')
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('stock_journals', 'vouchers.stock_journal_id', '=', 'stock_journals.id')

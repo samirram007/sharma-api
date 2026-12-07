@@ -29,6 +29,21 @@ use Modules\VoucherType\Models\VoucherType;
  * @property string|null $remarks
  * @property int|null $stock_journal_id
  * @property Carbon $created_at
+ * @property int $voucher_type_id
+ * @property int $fiscal_year_id
+ * @property int $company_id
+ * @property string|null $module
+ * @property string $status
+ * @property Carbon|null $voided_at
+ * @property int|null $voided_by
+ * @property string|null $void_reason
+ * @property array<string, mixed>|null $void_snapshot
+ * @property int|null $reversal_voucher_id
+ * @property-read bool $is_voided
+ * @property-read float $amount
+ * @property-read string $payment_status
+ * @property-read VoucherType|null $voucher_type
+ * @property-read VoucherDispatchDetail|null $voucher_dispatch_detail
  */
 class Voucher extends Model
 {
@@ -55,6 +70,12 @@ class Voucher extends Model
         'is_optional',
         'effects_account',
         'effects_stock',
+
+        'voided_at',
+        'voided_by',
+        'void_reason',
+        'void_snapshot',
+        'reversal_voucher_id',
     ];
 
     /**
@@ -74,6 +95,9 @@ class Voucher extends Model
 
         'effects_account' => 'boolean',
         'effects_stock' => 'boolean',
+
+        'voided_at' => 'datetime',
+        'void_snapshot' => 'array',
     ];
 
     protected static function boot()
@@ -260,7 +284,31 @@ class Voucher extends Model
         return $lock?->isUnlocked() ? $lock->updater?->name : null;
     }
 
-    protected $appends = ['party_ledger', 'transaction_ledger', 'amount', 'payment_status', 'delivery_lock_status', 'delivery_locked'];
+    protected $appends = ['party_ledger', 'transaction_ledger', 'amount', 'payment_status', 'delivery_lock_status', 'delivery_locked', 'is_voided'];
+
+    /** A voided voucher keeps its row for the audit trail but has no effect. */
+    public function getIsVoidedAttribute(): bool
+    {
+        return $this->status === 'void';
+    }
+
+    /**
+     * Posted vouchers only.
+     *
+     * A voided voucher keeps its number, entries and stock journal, and its
+     * effect is cancelled by a linked Reversing Journal (type 1009). Reports
+     * scoped to one voucher type never see that reversal, so they must skip the
+     * voided original explicitly — otherwise its amount/quantity would still be
+     * counted even though the pair nets to zero in the ledger.
+     */
+    public function scopeNotVoided(Builder $query): Builder
+    {
+        $status = $query->qualifyColumn('status');
+
+        return $query->where(function (Builder $q) use ($status) {
+            $q->whereNull($status)->orWhere($status, '!=', 'void');
+        });
+    }
 
     public function voucher_references(): HasMany
     {
@@ -293,6 +341,13 @@ class Voucher extends Model
     public function getAmountAttribute()
     {
         if (! isset($this->relations['amount'])) {
+            // A voided voucher is cancelled by a reversal rather than emptied,
+            // so its entries still total the original amount; void_snapshot
+            // keeps that amount frozen for the day book.
+            if ($this->is_voided) {
+                return (float) ($this->void_snapshot['amount'] ?? 0);
+            }
+
             return $this->voucher_entries->sum(fn ($entry) => $entry->debit ?: $entry->credit ?: 0);
         }
 
@@ -301,6 +356,11 @@ class Voucher extends Model
 
     public function getPaymentStatusAttribute()
     {
+        // A voided voucher has no outstanding balance to settle.
+        if ($this->is_voided) {
+            return 'void';
+        }
+
         // Bulk-resolved value set by VoucherService for collection responses —
         // skips the 2-4 fresh queries + lazy loads this accessor would otherwise
         // run for every voucher during list serialization. Stored as a relation

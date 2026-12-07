@@ -23,6 +23,19 @@ interface VoucherServiceInterface extends BaseServiceInterface
     public function attachLedgerInfo(Voucher $voucher): Voucher;
 
     /**
+     * What voiding the voucher would affect: accounting lines, stock journal
+     * entries, voucher references (both directions) and blocking vouchers.
+     */
+    public function previewVoid(int $id): array;
+
+    /**
+     * Void (cancel) a voucher: reverse its accounting and stock effects, mark
+     * it `void` and keep the row for the audit trail. With `cascade` set, the
+     * live vouchers referencing it are voided first.
+     */
+    public function voidVoucher(int $id, array $data = []): Voucher;
+
+    /**
      * Bulk variant of attachLedgerInfo() for list responses: computes party
      * ledger, transaction ledger, amount and payment status for a whole
      * collection with a handful of grouped queries instead of the per-voucher

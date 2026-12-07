@@ -18,7 +18,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *
  * Grants access when the authenticated user's role(s) hold an allowed
  * `role_permissions` row for ANY of the listed feature codes. Roles whose
- * `code` is in SUPERADMIN_ROLE_CODES (Super Admin / Developer by seed data)
+ * `code` is in SUPERADMIN_ROLE_CODES (Super Admin / Admin / Developer by seed data)
  * bypass the check, so the API stays operable while permissions are being
  * configured through the Roles & Permissions UI.
  *
@@ -31,7 +31,7 @@ class RequireFeaturePermission
      * Role codes that bypass feature checks (full access).
      * Kept in one place so tests/seeders can reference the same contract.
      */
-    public const SUPERADMIN_ROLE_CODES = ['SUPER_ADMIN', 'DEVELOPER'];
+    public const SUPERADMIN_ROLE_CODES = ['SUPER_ADMIN', 'ADMIN', 'DEVELOPER'];
 
     public function handle(Request $request, Closure $next, string ...$featureCodes): Response
     {

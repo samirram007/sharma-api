@@ -35,8 +35,11 @@ class DashboardService extends BaseService implements DashboardServiceInterface
     {
         [$fiscalYearId, $startDate, $endDate] = $this->getDashboardFiscalYearPeriod();
 
+        // Voided vouchers keep their rows for the audit trail; the dashboard is
+        // a totals view, so they must not count towards any stat card.
         $freightQuery = Voucher::where('vouchers.module', 'freight')
             ->where('vouchers.voucher_type_id', $this->salesVoucherTypeId)
+            ->notVoided()
             ->when($fiscalYearId, fn ($q) => $q->where('vouchers.fiscal_year_id', $fiscalYearId))
             ->when($startDate, fn ($q) => $q->whereBetween('vouchers.voucher_date', [$startDate, $endDate]));
 
@@ -48,12 +51,14 @@ class DashboardService extends BaseService implements DashboardServiceInterface
             ->sum('voucher_entries.credit');
 
         $deliveryNoteCount = Voucher::where('vouchers.voucher_type_id', $this->deliveryNoteVoucherTypeId)
+            ->notVoided()
             ->whereNotNull('vouchers.stock_journal_id')
             ->when($fiscalYearId, fn ($q) => $q->where('vouchers.fiscal_year_id', $fiscalYearId))
             ->when($startDate, fn ($q) => $q->whereBetween('vouchers.voucher_date', [$startDate, $endDate]))
             ->count();
 
         $receiptNoteCount = Voucher::where('vouchers.voucher_type_id', $this->receiptNoteVoucherTypeId)
+            ->notVoided()
             ->when($fiscalYearId, fn ($q) => $q->where('vouchers.fiscal_year_id', $fiscalYearId))
             ->when($startDate, fn ($q) => $q->whereBetween('vouchers.voucher_date', [$startDate, $endDate]))
             ->count();
@@ -94,6 +99,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
         }
 
         $query = Voucher::whereIn('vouchers.id', $paymentVoucherIds)
+            ->notVoided()
             ->when($fiscalYearId, fn ($q) => $q->where('vouchers.fiscal_year_id', $fiscalYearId))
             ->when($startDate, fn ($q) => $q->whereBetween('vouchers.voucher_date', [$startDate, $endDate]));
 
@@ -206,6 +212,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
         $counts = DB::table('vouchers as v')
             ->leftJoin('users as u', 'v.created_by', '=', 'u.id')
             ->whereNotNull('v.created_by')
+            ->where('v.status', '!=', 'void')
             ->where($scope)
             ->select(
                 'u.id as user_id',
@@ -224,6 +231,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
         $amounts = DB::table('vouchers as v')
             ->join('voucher_entries as ve', 've.voucher_id', '=', 'v.id')
             ->whereNotNull('v.created_by')
+            ->where('v.status', '!=', 'void')
             ->where($scope)
             ->select(
                 'v.created_by as user_id',
@@ -313,6 +321,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
                 DB::raw("{$monthExpr} as voucher_month")
             )
             ->whereIn('vouchers.voucher_type_id', [$this->deliveryNoteVoucherTypeId, $this->receiptNoteVoucherTypeId])
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
             ->get();
@@ -340,6 +349,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
             )
             ->where('vouchers.module', 'freight')
             ->where('vouchers.voucher_type_id', $this->salesVoucherTypeId)
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
             ->get();
@@ -372,6 +382,7 @@ class DashboardService extends BaseService implements DashboardServiceInterface
                     DB::raw("{$monthExpr} as voucher_month")
                 )
                 ->whereIn('vouchers.id', $paymentVoucherIds)
+                ->notVoided()
                 ->where('vouchers.fiscal_year_id', $fiscalYearId)
                 ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
                 ->get();

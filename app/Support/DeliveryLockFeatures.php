@@ -7,7 +7,7 @@ namespace App\Support;
  *
  * Seeded by Modules\Voucher\Database\Seeders\DeliveryLockFeatureSeeder and
  * assigned per role through Roles & Permissions. Roles in
- * RequireFeaturePermission::SUPERADMIN_ROLE_CODES bypass all three.
+ * RequireFeaturePermission::SUPERADMIN_ROLE_CODES (Super Admin / Admin / Developer) bypass all three.
  *
  * Keep in sync with the frontend FEATURES map
  * (sharma-frontend/src/data/features.ts) and the codes used by

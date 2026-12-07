@@ -10,8 +10,6 @@ use Illuminate\Http\JsonResponse;
 use Modules\ReceiptVoucher\Facades\ReceiptVoucherFacade;
 use Modules\ReceiptVoucher\Requests\FreightReceiptVoucherRequest;
 use Modules\ReceiptVoucher\Requests\ReceiptVoucherRequest;
-use Modules\ReceiptVoucher\Resources\ReceiptVoucherCollection;
-use Modules\ReceiptVoucher\Resources\ReceiptVoucherResource;
 use Modules\Voucher\Resources\VoucherCollection;
 use Modules\Voucher\Resources\VoucherResource;
 
@@ -25,7 +23,7 @@ class ReceiptVoucherController extends Controller
     {
         $data = ReceiptVoucherFacade::getAll();
 
-        return new ReceiptVoucherCollection($data);
+        return new VoucherCollection($data);
     }
 
     public function show(int $id): SuccessResource
@@ -39,14 +37,14 @@ class ReceiptVoucherController extends Controller
     {
         $data = ReceiptVoucherFacade::store($request->validated());
 
-        return new ReceiptVoucherResource($data, $messages = 'ReceiptVoucher created successfully');
+        return new VoucherResource($data, $messages = 'Voucher created successfully');
     }
 
     public function update(ReceiptVoucherRequest $request, int $id): SuccessResource
     {
         $data = ReceiptVoucherFacade::update($request->validated(), $id);
 
-        return new ReceiptVoucherResource($data, $messages = 'ReceiptVoucher updated successfully');
+        return new VoucherResource($data, $messages = 'Voucher updated successfully');
     }
 
     public function destroy(int $id): JsonResponse
@@ -66,5 +64,12 @@ class ReceiptVoucherController extends Controller
         $data = ReceiptVoucherFacade::storeFreightReceiptVoucher($request->validated());
 
         return new VoucherResource($data, $messages = 'Freight ReceiptVoucher created successfully');
+    }
+
+    public function updateFreightReceiptVoucher(FreightReceiptVoucherRequest $request, int $receipt_id): SuccessResource
+    {
+        $data = ReceiptVoucherFacade::updateFreightReceiptVoucher($request->validated(), $receipt_id);
+
+        return new VoucherResource($data, $messages = 'Freight ReceiptVoucher updated successfully');
     }
 }

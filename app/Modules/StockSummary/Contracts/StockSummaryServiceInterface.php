@@ -107,6 +107,19 @@ interface StockSummaryServiceInterface extends BaseServiceInterface
      */
     public function getMissingOpeningVoucherBatches(array $filters = []): array;
 
+    /**
+     * Stock Report broken into weekly or monthly periods: opening, inward,
+     * outward and closing per item per period, honouring the pre-window
+     * opening balance. Filters: period, from_date, to_date, stock_item_id,
+     * godown_id, zone_id, search.
+     */
+    public function periodicStockReport(array $filters = []): array;
+
+    /**
+     * Filter choices (items, godowns, zones) for the periodic stock report.
+     */
+    public function periodicStockReportOptions(): array;
+
     public function netStock(array $data): StockSummary;
 
     public function purchaseOrderOutstanding(): StockSummary;

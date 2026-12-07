@@ -12,7 +12,6 @@ use Illuminate\Support\Str;
 use Modules\AccountLedger\Contracts\AccountLedgerServiceInterface;
 use Modules\AccountLedger\Models\AccountLedger;
 use Modules\Freight\Contracts\FreightServiceInterface;
-use Modules\Freight\Models\Freight;
 use Modules\Godown\Contracts\GodownServiceInterface;
 use Modules\Godown\Models\Godown;
 use Modules\Voucher\Contracts\VoucherServiceInterface;
@@ -26,7 +25,8 @@ use Modules\VoucherReference\Contracts\VoucherReferenceServiceInterface;
 
 class FreightService extends BaseService implements FreightServiceInterface
 {
-    protected string $modelClass = Freight::class;
+    // Freight bills are vouchers (module = freight); there is no `freights` table.
+    protected string $modelClass = Voucher::class;
 
     protected $deliverNoteVoucherTypeID = 2001; // delivery note
 
@@ -93,9 +93,7 @@ class FreightService extends BaseService implements FreightServiceInterface
 
     public function getAll(): Collection
     {
-        $vouchers = $this->voucherService->getByModule('freight');
-
-        return Freight::with($this->defaultResource)->get();
+        return $this->voucherService->getByModule('freight');
     }
 
     public function getDeliveryNote(int $page = 1, int $perPage = 10, array $filters = []): LengthAwarePaginator
@@ -114,6 +112,7 @@ class FreightService extends BaseService implements FreightServiceInterface
             'stock_journal.stock_journal_entries.stock_journal_godown_entries.godown',
         ]))
             ->where('vouchers.voucher_type_id', $this->deliverNoteVoucherTypeID)
+            ->notVoided()
             ->whereNotNull('vouchers.stock_journal_id')
             // Fiscal year period scope (uses user's custom reporting period from user_fiscal_years)
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
@@ -135,7 +134,110 @@ class FreightService extends BaseService implements FreightServiceInterface
             $this->voucherService->attachListInfo($vouchers->getCollection())
         );
 
+        // The grid offers the payment receipt for the freight bill generated
+        // from each delivery note — expose that bill and its settled amount.
+        $this->attachFreightBillInfo($vouchers->getCollection());
+
         return $vouchers;
+    }
+
+    /**
+     * Attach the freight bill (freight voucher) generated for each delivery
+     * note, plus the amount already received against it.
+     *
+     * A freight bill is the voucher with `module = freight` that references the
+     * delivery note with type `freight`; receipts settle it through references
+     * of type `freight_payment`. Both relation directions are resolved here in
+     * a handful of grouped queries so the Freight grid can show the receipt
+     * action and its balance without a request per row.
+     */
+    private function attachFreightBillInfo(Collection $deliveryNotes): void
+    {
+        if ($deliveryNotes->isEmpty()) {
+            return;
+        }
+
+        $deliveryNoteIds = $deliveryNotes->pluck('id')->all();
+
+        $freightBills = DB::table('voucher_references')
+            ->join('vouchers as bill', 'bill.id', '=', 'voucher_references.voucher_id')
+            ->whereIn('voucher_references.ref_voucher_id', $deliveryNoteIds)
+            ->where('voucher_references.type', 'freight')
+            ->where('bill.module', 'freight')
+            ->select(
+                'voucher_references.ref_voucher_id',
+                'bill.id as freight_voucher_id',
+                'bill.voucher_no',
+            )
+            ->get()
+            ->keyBy('ref_voucher_id');
+
+        if ($freightBills->isEmpty()) {
+            return;
+        }
+
+        $freightVoucherIds = $freightBills->pluck('freight_voucher_id')->all();
+
+        // Face amount = the larger of the voucher's debit/credit totals (a
+        // balanced voucher has equal totals). Computed from both sides instead
+        // of Voucher::amount because decimal columns come back as strings on
+        // MariaDB and numbers on SQLite.
+        $billTotals = [];
+        foreach (DB::table('voucher_entries')->whereIn('voucher_id', $freightVoucherIds)
+            ->get(['voucher_id', 'debit', 'credit']) as $entry) {
+            $totals = $billTotals[$entry->voucher_id] ?? ['debit' => 0.0, 'credit' => 0.0];
+            $totals['debit'] += (float) $entry->debit;
+            $totals['credit'] += (float) $entry->credit;
+            $billTotals[$entry->voucher_id] = $totals;
+        }
+
+        // Receipts linked to each freight bill and the amount they settle.
+        $paymentRefs = DB::table('voucher_references')
+            ->whereIn('ref_voucher_id', $freightVoucherIds)
+            ->where('type', 'freight_payment')
+            ->get(['ref_voucher_id', 'voucher_id']);
+
+        $paidTotals = [];
+        $paymentVoucherIds = $paymentRefs->pluck('voucher_id')->unique()->values()->all();
+        if ($paymentVoucherIds !== []) {
+            foreach (DB::table('voucher_entries')->whereIn('voucher_id', $paymentVoucherIds)
+                ->get(['voucher_id', 'debit', 'credit']) as $entry) {
+                $totals = $paidTotals[$entry->voucher_id] ?? ['debit' => 0.0, 'credit' => 0.0];
+                $totals['debit'] += (float) $entry->debit;
+                $totals['credit'] += (float) $entry->credit;
+                $paidTotals[$entry->voucher_id] = $totals;
+            }
+        }
+
+        $paidByFreight = [];
+        foreach ($paymentRefs as $ref) {
+            $totals = $paidTotals[$ref->voucher_id] ?? ['debit' => 0.0, 'credit' => 0.0];
+            $paidByFreight[$ref->ref_voucher_id] = ($paidByFreight[$ref->ref_voucher_id] ?? 0)
+                + max($totals['debit'], $totals['credit']);
+        }
+
+        foreach ($deliveryNotes as $note) {
+            $bill = $freightBills->get($note->id);
+            if (! $bill) {
+                continue;
+            }
+
+            $totals = $billTotals[$bill->freight_voucher_id] ?? ['debit' => 0.0, 'credit' => 0.0];
+            $amount = round(max($totals['debit'], $totals['credit']), 2);
+            $paid = round((float) ($paidByFreight[$bill->freight_voucher_id] ?? 0), 2);
+
+            // Synthetic attributes: serialized as camelCase by VoucherResource
+            // and never persisted (the list models are not saved).
+            $note->setAttribute('freight_voucher_id', (int) $bill->freight_voucher_id);
+            $note->setAttribute('freight_voucher_no', $bill->voucher_no);
+            $note->setAttribute('freight_bill_amount', $amount);
+            $note->setAttribute('freight_paid_amount', $paid);
+            $note->setAttribute('freight_payment_status', match (true) {
+                $amount > 0 && $paid >= $amount => 'paid',
+                $paid > 0 => 'partially_paid',
+                default => 'unpaid',
+            });
+        }
     }
 
     /**
@@ -169,6 +271,7 @@ class FreightService extends BaseService implements FreightServiceInterface
         [$fiscalYearId, $startDate, $endDate] = $this->getUserFiscalYearPeriod();
 
         $query = Voucher::where('vouchers.voucher_type_id', $this->deliverNoteVoucherTypeID)
+            ->notVoided()
             ->whereNotNull('vouchers.stock_journal_id')
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate]);
@@ -194,6 +297,7 @@ class FreightService extends BaseService implements FreightServiceInterface
         [$fiscalYearId, $startDate, $endDate] = $this->getUserFiscalYearPeriod();
 
         $query = Voucher::where('vouchers.voucher_type_id', $this->deliverNoteVoucherTypeID)
+            ->notVoided()
             ->whereNotNull('vouchers.stock_journal_id')
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
@@ -607,6 +711,7 @@ class FreightService extends BaseService implements FreightServiceInterface
                 'voucher_party',
             ])
             ->where('vouchers.voucher_type_id', $this->deliverNoteVoucherTypeID)
+            ->notVoided()
             ->whereNotNull('vouchers.stock_journal_id')
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate ?? $defaultStart, $endDate ?? $defaultEnd]);
@@ -641,6 +746,7 @@ class FreightService extends BaseService implements FreightServiceInterface
             ])
             ->where('vouchers.module', 'freight')
             ->where('vouchers.voucher_type_id', $this->salesVoucherTypeID)
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate ?? $defaultStart, $endDate ?? $defaultEnd]);
     }
@@ -859,6 +965,7 @@ class FreightService extends BaseService implements FreightServiceInterface
 
         $queryBuilder = Voucher::with($this->defaultResource)
             ->where('vouchers.module', 'freight')
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
             ->leftJoin('voucher_references', 'voucher_references.voucher_id', '=', 'vouchers.id')
@@ -997,6 +1104,7 @@ class FreightService extends BaseService implements FreightServiceInterface
 
         $queryBuilder = Voucher::with($this->defaultResource)
             ->where('vouchers.module', 'freight')
+            ->notVoided()
             ->where('vouchers.fiscal_year_id', $fiscalYearId)
             ->whereBetween('vouchers.voucher_date', [$startDate, $endDate])
             ->leftJoin('voucher_references', 'voucher_references.voucher_id', '=', 'vouchers.id')
@@ -1016,9 +1124,11 @@ class FreightService extends BaseService implements FreightServiceInterface
         return $this->voucherService->attachListInfo($vouchers);
     }
 
-    public function getById(int $id): ?Freight
+    public function getById(int $id): ?Voucher
     {
-        return Freight::with($this->defaultResource)->findOrFail($id);
+        // Freight bills are vouchers (module = freight); the scaffold `freights`
+        // table this used to read does not exist.
+        return $this->voucherService->getById($id);
     }
 
     /**
@@ -1382,18 +1492,13 @@ class FreightService extends BaseService implements FreightServiceInterface
         return $voucher;
     }
 
-    public function update(array $data, int $id): Freight
+    public function update(array $data, int $id): Voucher
     {
-        $record = Freight::findOrFail($id);
-        $record->update($data);
-
-        return $record->fresh();
+        return $this->voucherService->update($data, $id);
     }
 
     public function delete(int $id): bool
     {
-        $record = Freight::findOrFail($id);
-
-        return $record->delete();
+        return $this->voucherService->delete($id);
     }
 }

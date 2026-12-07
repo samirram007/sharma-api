@@ -17,7 +17,6 @@ class FreightServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadRoutes();
-        $this->loadMigrations();
     }
 
     private function loadRoutes(): void
@@ -25,10 +24,5 @@ class FreightServiceProvider extends ServiceProvider
         Route::middleware('api')
             ->prefix('api')
             ->group(__DIR__.'/../Routes/api.php');
-    }
-
-    private function loadMigrations(): void
-    {
-        $this->loadMigrationsFrom(__DIR__.'/../Database/Migrations');
     }
 }

@@ -288,6 +288,7 @@ class MenuSeeder extends Seeder
         $this->create(['menu_name' => 'Stock In Hand (Item Wise)', 'route' => '/reports/stock_summary/stock-in-hand-item-wise', 'app_module_feature_code' => 'STOCKSUMMARY_MENU_VIEW', 'icon' => 'ListDetails', 'description' => 'Detailed stock position listed item by item.', 'parent' => $stock, 'sort_order' => 40]);
         $this->create(['menu_name' => 'Stock In Hand (Voucher Wise)', 'route' => '/reports/stock_summary/stock-in-hand-voucher-wise', 'app_module_feature_code' => 'STOCKSUMMARY_MENU_VIEW', 'icon' => 'FileInvoice', 'description' => 'Stock position traced back through the vouchers that changed it.', 'parent' => $stock, 'sort_order' => 50]);
         $this->create(['menu_name' => 'Opening Entry', 'route' => '/reports/opening_entry', 'app_module_feature_code' => 'OPENING_ENTRY_REPORT_MENU_VIEW', 'icon' => 'DoorEnter', 'description' => 'Report of the opening balance entries recorded.', 'parent' => $stock, 'sort_order' => 60]);
+        $this->create(['menu_name' => 'Stock Report (Weekly & Monthly)', 'route' => '/reports/stock_summary/stock-report', 'app_module_feature_code' => 'STOCK_PERIODIC_REPORT_MENU_VIEW', 'icon' => 'ChartBar', 'description' => 'Stock movement broken down by week or month with opening, inward, outward and closing balances.', 'parent' => $stock, 'sort_order' => 70]);
 
         // Receipt Note / Conversion / Manufacturing report leaves (directly under Reports,
         // each gated by its own report-view feature for role-based access)

@@ -10,3 +10,6 @@ Route::get('freight_receipt_vouchers/{freight_id}', [ReceiptVoucherController::c
 
 Route::post('freight_receipt_vouchers', [ReceiptVoucherController::class, 'storeFreightReceiptVoucher'])
     ->middleware(['jwt.cookies']);
+
+Route::match(['put', 'patch'], 'freight_receipt_vouchers/{receipt_id}', [ReceiptVoucherController::class, 'updateFreightReceiptVoucher'])
+    ->middleware(['jwt.cookies']);

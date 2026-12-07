@@ -103,18 +103,6 @@ parameters:
 			path: app/Modules/DayBook/Services/DayBookService.php
 
 		-
-			message: '#^Undefined variable\: \$params$#'
-			identifier: variable.undefined
-			count: 2
-			path: app/Modules/DayBook/Services/DayBookService.php
-
-		-
-			message: '#^Variable \$params in empty\(\) is never defined\.$#'
-			identifier: empty.variable
-			count: 2
-			path: app/Modules/DayBook/Services/DayBookService.php
-
-		-
 			message: '#^Access to an undefined property Modules\\DeliveryPlace\\Models\\DeliveryPlace\:\:\$is_active\.$#'
 			identifier: property.notFound
 			count: 1
@@ -303,7 +291,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 5
+			count: 4
 			path: app/Modules/Freight/Services/FreightService.php
 
 		-
@@ -380,18 +368,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property Modules\\Godown\\Models\\Godown\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Modules/Freight/Services/FreightService.php
-
-		-
-			message: '#^Access to an undefined property Modules\\Voucher\\Models\\Voucher\:\:\$company_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Modules/Freight/Services/FreightService.php
-
-		-
-			message: '#^Access to an undefined property Modules\\Voucher\\Models\\Voucher\:\:\$fiscal_year_id\.$#'
 			identifier: property.notFound
 			count: 2
 			path: app/Modules/Freight/Services/FreightService.php
@@ -689,24 +665,6 @@ parameters:
 			identifier: property.notFound
 			count: 5
 			path: app/Modules/ReceiptNoteReport/Services/ReceiptNoteReportService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$end_date\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Modules/ReceiptVoucher/Services/ReceiptVoucherService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$fiscal_year_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Modules/ReceiptVoucher/Services/ReceiptVoucherService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$start_date\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Modules/ReceiptVoucher/Services/ReceiptVoucherService.php
 
 		-
 			message: '#^Called ''first'' on Laravel collection, but could have been retrieved as a query\.$#'

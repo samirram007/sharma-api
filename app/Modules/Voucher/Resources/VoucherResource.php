@@ -64,6 +64,14 @@ class VoucherResource extends SuccessResource
             'module' => $this->module,
             'remarks' => $this->remarks,
             'status' => $this->status,
+            'isVoided' => $this->is_voided,
+            'voidedAt' => $this->voided_at?->format('Y-m-d\TH:i:s'),
+            'voidedBy' => $this->voided_by,
+            'voidReason' => $this->void_reason,
+            // Linked Reversing Journal (1009) that cancels this voucher; the
+            // number is kept in the void snapshot taken when it was posted.
+            'reversalVoucherId' => $this->reversal_voucher_id,
+            'reversalVoucherNo' => $this->void_snapshot['reversalVoucherNo'] ?? null,
 
             'fiscalYearId' => $this->fiscal_year_id,
             'companyId' => $this->company_id,

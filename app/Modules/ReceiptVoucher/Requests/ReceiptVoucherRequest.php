@@ -2,51 +2,45 @@
 
 namespace Modules\ReceiptVoucher\Requests;
 
-use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
+use Modules\Voucher\Requests\VoucherRequest;
 
-class ReceiptVoucherRequest extends FormRequest
+/**
+ * Request for the shared manual-voucher endpoint (`/receipt_vouchers`).
+ *
+ * Every hand-entered voucher screen (receipt, payment, journal, contra, debit
+ * note, credit note, reversing journal, …) posts here, and those forms use the
+ * camelCase contract of the API responses. The voucher pipeline and the
+ * database work in snake_case, so the payload is normalised before the voucher
+ * rules run: `voucherEntries[].accountLedgerId` becomes
+ * `voucher_entries[].account_ledger_id`, `stockJournal.*` becomes
+ * `stock_journal.*`, and so on.
+ */
+class ReceiptVoucherRequest extends VoucherRequest
 {
-    public function authorize(): bool
+    protected function prepareForValidation(): void
     {
-        return true;
+        $this->replace($this->toSnakeCaseKeys($this->all()));
     }
 
-    public function rules(): array
+    /**
+     * Recursively snake_case the payload keys, leaving list keys untouched.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    protected function toSnakeCaseKeys(array $data): array
     {
-        $rules = [
-            'name' => ['required', 'string', 'max:255', 'unique:receipt_vouchers,name'],
-            'code' => ['sometimes', 'required', 'string', 'max:255', 'unique:receipt_vouchers,code'],
-            'description' => ['sometimes', 'required', 'string', 'max:255'],
-            'status' => ['sometimes', 'required', 'string', 'max:255'],
-        ];
+        $normalised = [];
 
-        // For update requests, make validation more flexible
-        if ($this->isMethod('PUT') || $this->isMethod('PATCH')) {
-            $id = $this->route('receipt_voucher');
-            $rules['name'] = ['sometimes', 'required', 'string', 'max:255', 'unique:receipt_vouchers,name,'.$id];
-            $rules['code'] = ['sometimes', 'required', 'string', 'max:255', 'unique:receipt_vouchers,code,'.$id];
+        foreach ($data as $key => $value) {
+            if (is_array($value)) {
+                $value = $this->toSnakeCaseKeys($value);
+            }
 
+            $normalised[is_string($key) ? Str::snake($key) : $key] = $value;
         }
 
-        return $rules;
-    }
-
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'The name field is required.',
-            'name.string' => 'The name must be a string.',
-            'name.max' => 'The name may not be greater than 255 characters.',
-            'name.unique' => 'The name has already been taken.',
-            'code.required' => 'The code field is required.',
-            'code.string' => 'The code must be a string.',
-            'code.max' => 'The code may not be greater than 255 characters.',
-            'code.unique' => 'The code has already been taken.',
-            'description.required   ' => 'The description field is required.',
-            'description.string' => 'The description must be a string.',
-            'description.max' => 'The description may not be greater than 255 characters.',
-            'status.required' => 'The status field is required.',
-            'status.string' => 'The status must be a string.',
-        ];
+        return $normalised;
     }
 }

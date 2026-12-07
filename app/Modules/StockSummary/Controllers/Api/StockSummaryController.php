@@ -167,6 +167,29 @@ class StockSummaryController extends Controller
         return new SuccessResource($data, 'Batch lifeline retrieved successfully.');
     }
 
+    public function periodic_stock_report(): SuccessResource
+    {
+        $filters = request()->only([
+            'period',
+            'from_date',
+            'to_date',
+            'stock_item_id',
+            'godown_id',
+            'zone_id',
+            'search',
+        ]);
+        $data = StockSummaryFacade::periodicStockReport($filters);
+
+        return new SuccessResource($data, 'Stock report retrieved successfully.');
+    }
+
+    public function periodic_stock_report_options(): SuccessResource
+    {
+        $data = StockSummaryFacade::periodicStockReportOptions();
+
+        return new SuccessResource($data, 'Stock report filter options retrieved successfully.');
+    }
+
     public function missing_opening_voucher_batches(): SuccessResource
     {
         $filters = request()->only(['item_id', 'godown_id', 'batch_no']);

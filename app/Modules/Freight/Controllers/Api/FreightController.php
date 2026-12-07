@@ -139,7 +139,7 @@ class FreightController extends Controller
     {
         $data = FreightFacade::getById($id);
 
-        return new FreightResource($data);
+        return new VoucherResource($data);
     }
 
     public function store(FreightRequest $request): SuccessResource

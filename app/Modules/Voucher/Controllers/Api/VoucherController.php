@@ -74,6 +74,41 @@ class VoucherController extends Controller
         return $this->deletedResponse(VoucherFacade::delete($id), 'Voucher');
     }
 
+    /**
+     * What voiding this voucher would affect — accounting entries, stock
+     * journal movements, referenced / referencing vouchers and blockers.
+     */
+    public function voidPreview(int $id): SuccessResource
+    {
+        $data = VoucherFacade::previewVoid($id);
+
+        return new SuccessResource($data);
+    }
+
+    /**
+     * Void (cancel) a posted voucher: the original is flagged void and a
+     * linked Reversing Journal (1009) is posted on the void date, mirroring its
+     * accounting entries and returning its stock at the original valuation.
+     * A reason is mandatory; `cascade` also voids the live vouchers that
+     * reference this one.
+     */
+    public function void(Request $request, int $id): SuccessResource
+    {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'cascade' => ['nullable', 'boolean'],
+        ]);
+
+        $voucher = VoucherFacade::voidVoucher($id, $data);
+
+        $reversalNo = $voucher->void_snapshot['reversalVoucherNo'] ?? null;
+        $message = $reversalNo
+            ? "Voucher {$voucher->voucher_no} voided. Reversal {$reversalNo} posted."
+            : "Voucher {$voucher->voucher_no} voided.";
+
+        return new VoucherResource($voucher, $message);
+    }
+
     public function print(int $id): SuccessResource
     {
         $data = VoucherFacade::getById($id);

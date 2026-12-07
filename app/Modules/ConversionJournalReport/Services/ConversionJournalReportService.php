@@ -35,6 +35,7 @@ class ConversionJournalReportService extends BaseService implements ConversionJo
 
         $query = Voucher::with($this->defaultResource)
             ->where('voucher_type_id', 2008)
+            ->notVoided()
             ->where('fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date]);
 
@@ -118,6 +119,7 @@ class ConversionJournalReportService extends BaseService implements ConversionJo
 
         $query = DB::table('vouchers')
             ->where('vouchers.voucher_type_id', 2008)
+            ->where('vouchers.status', '!=', 'void')
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('stock_journals', 'vouchers.stock_journal_id', '=', 'stock_journals.id')
@@ -159,6 +161,7 @@ class ConversionJournalReportService extends BaseService implements ConversionJo
 
         $query = DB::table('vouchers')
             ->where('vouchers.voucher_type_id', 2008)
+            ->where('vouchers.status', '!=', 'void')
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('stock_journals', 'vouchers.stock_journal_id', '=', 'stock_journals.id')
@@ -199,6 +202,7 @@ class ConversionJournalReportService extends BaseService implements ConversionJo
 
         $query = DB::table('vouchers')
             ->where('vouchers.voucher_type_id', 2008)
+            ->where('vouchers.status', '!=', 'void')
             ->where('vouchers.fiscal_year_id', $userFiscalYear->fiscal_year_id)
             ->whereBetween('vouchers.voucher_date', [$userFiscalYear->start_date, $userFiscalYear->end_date])
             ->join('stock_journals', 'vouchers.stock_journal_id', '=', 'stock_journals.id')

@@ -5,7 +5,6 @@ namespace Modules\Freight\Contracts;
 use App\Support\Contracts\BaseServiceInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
-use Modules\Freight\Models\Freight;
 use Modules\Voucher\Models\Voucher;
 
 interface FreightServiceInterface extends BaseServiceInterface
@@ -55,7 +54,7 @@ interface FreightServiceInterface extends BaseServiceInterface
 
     public function billingPreferenceReport(): Collection;
 
-    public function getById(int $id): ?Freight;
+    public function getById(int $id): ?Voucher;
 
     public function store(array $data): Voucher;
 
@@ -68,7 +67,7 @@ interface FreightServiceInterface extends BaseServiceInterface
     /** Unlock a previously postponed delivery. */
     public function unlockDelivery(int $id): Voucher;
 
-    public function update(array $data, int $id): Freight;
+    public function update(array $data, int $id): Voucher;
 
     public function delete(int $id): bool;
 }

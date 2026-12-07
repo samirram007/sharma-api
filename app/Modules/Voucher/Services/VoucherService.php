@@ -22,9 +22,6 @@ use Modules\UserFiscalYear\Contracts\UserFiscalYearServiceInterface;
 use Modules\UserFiscalYear\Facades\UserFiscalYearFacade;
 use Modules\Voucher\Contracts\VoucherServiceInterface;
 use Modules\Voucher\Facades\VoucherRepositoryFacade;
-use Modules\Voucher\Facades\DeliveryLockRepositoryFacade;
-use Modules\Voucher\Repositories\DeliveryLockRepository;
-use Modules\Voucher\Models\DeliveryLock;
 use Modules\Voucher\Models\Voucher;
 use Modules\Voucher\Resources\VoucherResource;
 use Modules\VoucherDispatchDetail\Contracts\VoucherDispatchDetailServiceInterface;
@@ -99,13 +96,16 @@ class VoucherService extends BaseService implements VoucherServiceInterface
 
     protected VoucherPartyServiceInterface $voucherPartyService;
 
+    protected VoucherVoidService $voucherVoidService;
+
     public function __construct(
         UserFiscalYearServiceInterface $userFiscalYearService,
         StockJournalServiceInterface $stockJournalService,
         StockSummaryServiceInterface $stockSummaryService,
         VoucherEntryServiceInterface $voucherEntryService,
         VoucherDispatchDetailServiceInterface $voucherDispatchDetailService,
-        VoucherPartyServiceInterface $voucherPartyService
+        VoucherPartyServiceInterface $voucherPartyService,
+        VoucherVoidService $voucherVoidService
     ) {
         $this->userFiscalYearService = $userFiscalYearService;
         $this->stockJournalService = $stockJournalService;
@@ -113,6 +113,7 @@ class VoucherService extends BaseService implements VoucherServiceInterface
         $this->voucherEntryService = $voucherEntryService;
         $this->voucherDispatchDetailService = $voucherDispatchDetailService;
         $this->voucherPartyService = $voucherPartyService;
+        $this->voucherVoidService = $voucherVoidService;
     }
 
     // ──────────────────────────────────────────────
@@ -272,6 +273,10 @@ class VoucherService extends BaseService implements VoucherServiceInterface
                 throw new \Exception('This voucher is locked and cannot be updated.');
             }
 
+            if ($voucher->is_voided) {
+                throw new \Exception('This voucher has been voided and cannot be edited.');
+            }
+
             $fiscalYearId = $data['fiscal_year_id'] ?? $voucher->fiscal_year_id;
             $this->validateFiscalYear($fiscalYearId);
 
@@ -309,12 +314,37 @@ class VoucherService extends BaseService implements VoucherServiceInterface
         }, 5);
     }
 
+    /**
+     * Hard delete — refused while another live voucher references this one, so
+     * a referenced voucher is cancelled through voidVoucher() instead of being
+     * removed from under its references.
+     */
     public function delete(int $id): bool
     {
+        $blockers = $this->voucherVoidService->preview($id)['blockers'];
+
+        if (count($blockers) > 0) {
+            $list = collect($blockers)
+                ->map(fn (array $row) => "{$row['voucherNo']} ({$row['voucherType']})")
+                ->implode(', ');
+
+            throw ValidationException::withMessages([
+                'voucher' => "This voucher is referenced by {$list} and cannot be deleted. Void it instead.",
+            ]);
+        }
+
         return VoucherRepositoryFacade::delete($id);
     }
 
+    public function previewVoid(int $id): array
+    {
+        return $this->voucherVoidService->preview($id);
+    }
 
+    public function voidVoucher(int $id, array $data = []): Voucher
+    {
+        return $this->voucherVoidService->void($id, $data);
+    }
 
     // ──────────────────────────────────────────────
     //  Opening Stock — Previous Year Closing
@@ -1027,6 +1057,11 @@ class VoucherService extends BaseService implements VoucherServiceInterface
         foreach ($vouchers as $voucher) {
             $entries = $voucher->voucher_entries;
 
+            // Read through getAttribute() so this bulk pass stays independent
+            // of the model's typed accessors (the collection is generic).
+            $isVoided = $voucher->getAttribute('status') === 'void';
+            $voidSnapshot = (array) ($voucher->getAttribute('void_snapshot') ?? []);
+
             // Detect party ledger (Customer / Supplier / Distributor / Transporter)
             $partyEntry = $entries->first(fn ($entry) => in_array(
                 $entry->account_ledger?->ledgerable_type,
@@ -1042,36 +1077,49 @@ class VoucherService extends BaseService implements VoucherServiceInterface
             $partyLedger = $partyEntry?->account_ledger;
             $transactionLedger = $transactionEntry?->account_ledger;
 
-            $voucher->setRelation(
-                'party_ledger',
-                $partyLedger
-                    ? array_merge(
-                        $partyLedger->only(['id', 'name', 'code', 'ledgerable_type', 'ledgerable_id']),
-                        ['current_balance' => (float) ($ledgerBalances[$partyLedger->id] ?? 0)]
-                    )
-                    : null
-            );
+            $partyLedgerInfo = $partyLedger
+                ? array_merge(
+                    $partyLedger->only(['id', 'name', 'code', 'ledgerable_type', 'ledgerable_id']),
+                    ['current_balance' => (float) ($ledgerBalances[$partyLedger->id] ?? 0)]
+                )
+                : null;
 
-            $voucher->setRelation(
-                'transaction_ledger',
-                $transactionLedger
-                    ? array_merge(
-                        $transactionLedger->only(['id', 'name', 'code', 'account_group_id']),
-                        ['current_balance' => (float) ($ledgerBalances[$transactionLedger->id] ?? 0)]
-                    )
-                    : null
-            );
+            $transactionLedgerInfo = $transactionLedger
+                ? array_merge(
+                    $transactionLedger->only(['id', 'name', 'code', 'account_group_id']),
+                    ['current_balance' => (float) ($ledgerBalances[$transactionLedger->id] ?? 0)]
+                )
+                : null;
+
+            // A voided voucher has no entries left, so the ledgers it used are
+            // read from the void snapshot — the cancelled row must still show
+            // its Particulars instead of falling back to "Primary".
+            if ($isVoided) {
+                $partyLedgerInfo ??= $voidSnapshot['partyLedger'] ?? null;
+                $transactionLedgerInfo ??= $voidSnapshot['transactionLedger'] ?? null;
+            }
+
+            $voucher->setRelation('party_ledger', $partyLedgerInfo);
+            $voucher->setRelation('transaction_ledger', $transactionLedgerInfo);
 
             // Attach voucher amount (total debit or credit) as a relation so the
             // getAmountAttribute() accessor short-circuits even when list mode
             // empties the voucher_entries relation before serialization.
-            $voucher->setRelation('amount', $entries->sum(fn ($entry) => $entry->debit ?: $entry->credit ?: 0));
+            // A voided voucher has no entries left — its pre-void amount lives
+            // in void_snapshot.
+            $voucher->setRelation(
+                'amount',
+                $isVoided
+                    ? (float) ($voidSnapshot['amount'] ?? 0)
+                    : $entries->sum(fn ($entry) => $entry->debit ?: $entry->credit ?: 0)
+            );
 
             // Payment status — mirrors Voucher::getPaymentStatusAttribute()
             $totalPaid = $paymentIdsByVoucher->get($voucher->id)
                 ?->sum(fn ($ref) => (float) ($paidByPaymentVoucher[$ref->voucher_id] ?? 0)) ?? 0;
 
             $voucher->setRelation('payment_status', match (true) {
+                $isVoided => 'void',
                 $totalPaid >= (float) $voucher->amount => 'paid',
                 $totalPaid > 0 => 'partially_paid',
                 default => 'unpaid',

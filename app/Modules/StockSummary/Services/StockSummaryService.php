@@ -10,6 +10,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Modules\FiscalYear\Models\FiscalYear;
 use Modules\Godown\Models\Godown;
 use Modules\StockItem\Models\StockItem;
@@ -3243,6 +3244,395 @@ class StockSummaryService extends BaseService implements StockSummaryServiceInte
                 'totalShortfall' => round(array_sum(array_column($items, 'shortfallQty')), 4),
                 'totalPriorValue' => round(array_sum(array_column($items, 'priorAmount')), 2),
             ],
+        ];
+    }
+
+    /**
+     * Base query for the periodic stock report — one row per stock-journal
+     * godown line, scoped to the fiscal year and the optional item / godown /
+     * zone / item-name filters. Purged entries are excluded, the same way the
+     * other stock reports exclude them.
+     */
+    protected function periodicStockBaseQuery(int $fiscalYearId, array $filters = []): QueryBuilder
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        return DB::table('stock_journal_godown_entries as sjge')
+            ->join('stock_journal_entries as sje', 'sjge.stock_journal_entry_id', '=', 'sje.id')
+            ->join('stock_journals as sj', 'sje.stock_journal_id', '=', 'sj.id')
+            ->join('vouchers as v', 'v.stock_journal_id', '=', 'sj.id')
+            ->join('stock_items as si', 'sje.stock_item_id', '=', 'si.id')
+            ->leftJoin('stock_units as su', 'si.stock_unit_id', '=', 'su.id')
+            ->join('godowns as g', 'sjge.godown_id', '=', 'g.id')
+            ->where('v.fiscal_year_id', $fiscalYearId)
+            // Respect Eloquent's not_purged global scope
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw('1'))
+                    ->from('stock_journal_godown_entry_purges')
+                    ->whereColumn('stock_journal_godown_entry_purges.stock_journal_godown_entry_id', 'sjge.id');
+            })
+            ->when(! empty($filters['stock_item_id']), fn ($q) => $q->where('sje.stock_item_id', (int) $filters['stock_item_id']))
+            ->when(! empty($filters['godown_id']), fn ($q) => $q->where('sjge.godown_id', (int) $filters['godown_id']))
+            ->when(! empty($filters['zone_id']), fn ($q) => $q->where('g.parent_id', (int) $filters['zone_id']))
+            ->when($search !== '', fn ($q) => $q->where('si.name', 'like', "%{$search}%"));
+    }
+
+    /**
+     * Build the display buckets for the periodic report. Weeks run Monday to
+     * Sunday; months are calendar months. The first/last bucket is clipped to
+     * the requested date range, so a mid-week or mid-month start/end is shown
+     * with its actual covered dates.
+     *
+     * @return array<int, array{key: string, label: string, start_date: string, end_date: string}>
+     */
+    protected function buildStockPeriodBuckets(Carbon $from, Carbon $to, string $period): array
+    {
+        $buckets = [];
+
+        if ($period === 'week') {
+            $cursor = $from->copy();
+            while ($cursor->lessThanOrEqualTo($to)) {
+                $end = $cursor->copy()->endOfWeek(Carbon::SUNDAY);
+                if ($end->greaterThan($to)) {
+                    $end = $to->copy();
+                }
+
+                $buckets[] = [
+                    'key' => $cursor->format('o-\\WW'),
+                    'label' => $cursor->format('d M').' – '.$end->format('d M Y'),
+                    'start_date' => $cursor->toDateString(),
+                    'end_date' => $end->toDateString(),
+                ];
+
+                $cursor = $end->copy()->addDay();
+            }
+
+            return $buckets;
+        }
+
+        $cursor = $from->copy()->startOfMonth();
+        while ($cursor->lessThanOrEqualTo($to)) {
+            $monthStart = $cursor->copy()->startOfMonth();
+            $bucketStart = $monthStart->lessThan($from) ? $from->copy() : $monthStart;
+            $monthEnd = $cursor->copy()->endOfMonth();
+            $end = $monthEnd->greaterThan($to) ? $to->copy() : $monthEnd;
+
+            $buckets[] = [
+                'key' => $cursor->format('Y-m'),
+                'label' => $cursor->format('M Y'),
+                'start_date' => $bucketStart->toDateString(),
+                'end_date' => $end->toDateString(),
+            ];
+
+            $cursor = $monthEnd->copy()->addDay();
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * Stock Report broken into weekly or monthly periods.
+     *
+     * For every item with movement inside the window, each period with movement
+     * gets a row carrying the opening balance at the start of that period, the
+     * inward / outward quantities and values booked in it, and the closing
+     * balance. Opening is every movement before the window start (including the
+     * fiscal-year opening voucher), so a mid-year window starts from the real
+     * stock position.
+     *
+     * Filters: period (week|month), from_date, to_date, stock_item_id,
+     * godown_id, zone_id, search (item name).
+     */
+    public function periodicStockReport(array $filters = []): array
+    {
+        if (! $this->userFiscalYear) {
+            throw new \Exception('UserFiscalYear not set for the user.');
+        }
+
+        $fiscalYear = FiscalYear::find($this->userFiscalYear->fiscal_year_id);
+        if (! $fiscalYear) {
+            throw new \Exception('FiscalYear not found for the user.');
+        }
+
+        $period = strtolower((string) ($filters['period'] ?? 'month'));
+        $period = in_array($period, ['week', 'weekly'], true) ? 'week' : 'month';
+
+        $defaultFrom = $this->userFiscalYear->start_date ?: $fiscalYear->start_date;
+        $defaultTo = $this->userFiscalYear->end_date ?: $fiscalYear->end_date;
+
+        $from = Carbon::parse($filters['from_date'] ?? $defaultFrom)->startOfDay();
+        $to = Carbon::parse($filters['to_date'] ?? $defaultTo)->startOfDay();
+
+        if ($from->greaterThan($to)) {
+            throw ValidationException::withMessages([
+                'from_date' => 'The from date must be before or equal to the to date.',
+            ]);
+        }
+
+        $fiscalYearId = (int) $fiscalYear->id;
+
+        // Opening = every movement before the window start, netted per item.
+        $openingRows = $this->periodicStockBaseQuery($fiscalYearId, $filters)
+            ->where('v.voucher_date', '<', $from->toDateString())
+            ->select([
+                'si.id as item_id',
+                'si.name as item_name',
+                'su.code as unit_code',
+                'su.name as unit_name',
+                'su.no_of_decimal_places',
+                'sjge.movement_type',
+                DB::raw('SUM(sjge.actual_quantity) as quantity'),
+                DB::raw('SUM(sjge.amount) as amount'),
+            ])
+            ->groupBy(
+                'si.id',
+                'si.name',
+                'su.code',
+                'su.name',
+                'su.no_of_decimal_places',
+                'sjge.movement_type'
+            )
+            ->get();
+
+        $items = [];
+        foreach ($openingRows as $row) {
+            $itemId = (int) $row->item_id;
+            $items[$itemId] ??= [
+                'item_id' => $itemId,
+                'item_name' => $row->item_name,
+                'unit_code' => $row->unit_code,
+                'unit_name' => $row->unit_name,
+                'no_of_decimal_places' => (int) ($row->no_of_decimal_places ?? 2),
+                'opening_quantity' => 0.0,
+                'opening_amount' => 0.0,
+            ];
+
+            $sign = $row->movement_type === MovementType::IN->value ? 1 : -1;
+            $items[$itemId]['opening_quantity'] += $sign * (float) $row->quantity;
+            $items[$itemId]['opening_amount'] += $sign * (float) $row->amount;
+        }
+
+        // In-window movements aggregated per item, day and direction so the
+        // per-period buckets are built in PHP (driver-independent week/month math).
+        $movementRows = $this->periodicStockBaseQuery($fiscalYearId, $filters)
+            ->whereBetween('v.voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->select([
+                'si.id as item_id',
+                'si.name as item_name',
+                'su.code as unit_code',
+                'su.name as unit_name',
+                'su.no_of_decimal_places',
+                'v.voucher_date',
+                DB::raw('DATE(v.voucher_date) as movement_date'),
+                'sjge.movement_type',
+                DB::raw('SUM(sjge.actual_quantity) as quantity'),
+                DB::raw('SUM(sjge.amount) as amount'),
+            ])
+            ->groupBy(
+                'si.id',
+                'si.name',
+                'su.code',
+                'su.name',
+                'su.no_of_decimal_places',
+                'v.voucher_date',
+                'sjge.movement_type'
+            )
+            ->orderBy('v.voucher_date')
+            ->get();
+
+        $buckets = $this->buildStockPeriodBuckets($from, $to, $period);
+
+        // date (Y-m-d) → bucket index, so a movement can be placed in its bucket
+        // without re-parsing the bucket boundaries for every row.
+        $bucketIndexByDate = [];
+        foreach ($buckets as $index => $bucket) {
+            $cursor = Carbon::parse($bucket['start_date']);
+            $end = Carbon::parse($bucket['end_date']);
+            while ($cursor->lessThanOrEqualTo($end)) {
+                $bucketIndexByDate[$cursor->toDateString()] = $index;
+                $cursor->addDay();
+            }
+        }
+
+        $itemPeriods = [];
+        foreach ($movementRows as $row) {
+            $itemId = (int) $row->item_id;
+            $items[$itemId] ??= [
+                'item_id' => $itemId,
+                'item_name' => $row->item_name,
+                'unit_code' => $row->unit_code,
+                'unit_name' => $row->unit_name,
+                'no_of_decimal_places' => (int) ($row->no_of_decimal_places ?? 2),
+                'opening_quantity' => 0.0,
+                'opening_amount' => 0.0,
+            ];
+
+            $date = Carbon::parse($row->movement_date)->toDateString();
+            $index = $bucketIndexByDate[$date] ?? null;
+            if ($index === null) {
+                continue;
+            }
+
+            $itemPeriods[$itemId][$index] ??= [
+                'inward_quantity' => 0.0,
+                'inward_amount' => 0.0,
+                'outward_quantity' => 0.0,
+                'outward_amount' => 0.0,
+            ];
+
+            if ($row->movement_type === MovementType::IN->value) {
+                $itemPeriods[$itemId][$index]['inward_quantity'] += (float) $row->quantity;
+                $itemPeriods[$itemId][$index]['inward_amount'] += (float) $row->amount;
+            } else {
+                $itemPeriods[$itemId][$index]['outward_quantity'] += (float) $row->quantity;
+                $itemPeriods[$itemId][$index]['outward_amount'] += (float) $row->amount;
+            }
+        }
+
+        // One row per item-period that actually moved; the running balance is
+        // carried through the empty periods between them.
+        $rows = [];
+        $totalOpeningQuantity = 0.0;
+        $totalOpeningAmount = 0.0;
+        $totalInwardQuantity = 0.0;
+        $totalInwardAmount = 0.0;
+        $totalOutwardQuantity = 0.0;
+        $totalOutwardAmount = 0.0;
+        $totalClosingQuantity = 0.0;
+        $totalClosingAmount = 0.0;
+
+        foreach ($items as $itemId => $item) {
+            $runningQuantity = (float) $item['opening_quantity'];
+            $runningAmount = (float) $item['opening_amount'];
+            $hasMovement = false;
+
+            foreach ($buckets as $index => $bucket) {
+                $periodMovement = $itemPeriods[$itemId][$index] ?? null;
+                if (! $periodMovement) {
+                    continue;
+                }
+
+                $rowOpeningQuantity = $runningQuantity;
+                $rowOpeningAmount = $runningAmount;
+                $runningQuantity = $rowOpeningQuantity + $periodMovement['inward_quantity'] - $periodMovement['outward_quantity'];
+                $runningAmount = $rowOpeningAmount + $periodMovement['inward_amount'] - $periodMovement['outward_amount'];
+
+                $rows[] = [
+                    'item_id' => (int) $itemId,
+                    'item_name' => $item['item_name'],
+                    'unit_code' => $item['unit_code'],
+                    'unit_name' => $item['unit_name'],
+                    'no_of_decimal_places' => $item['no_of_decimal_places'],
+                    'period_key' => $bucket['key'],
+                    'period_label' => $bucket['label'],
+                    'period_start' => $bucket['start_date'],
+                    'period_end' => $bucket['end_date'],
+                    'opening_quantity' => round($rowOpeningQuantity, 4),
+                    'opening_amount' => round($rowOpeningAmount, 2),
+                    'inward_quantity' => round($periodMovement['inward_quantity'], 4),
+                    'inward_amount' => round($periodMovement['inward_amount'], 2),
+                    'outward_quantity' => round($periodMovement['outward_quantity'], 4),
+                    'outward_amount' => round($periodMovement['outward_amount'], 2),
+                    'closing_quantity' => round($runningQuantity, 4),
+                    'closing_amount' => round($runningAmount, 2),
+                    '_period_index' => $index,
+                ];
+
+                $hasMovement = true;
+            }
+
+            if (! $hasMovement) {
+                continue;
+            }
+
+            $totalOpeningQuantity += (float) $item['opening_quantity'];
+            $totalOpeningAmount += (float) $item['opening_amount'];
+            $totalClosingQuantity += $runningQuantity;
+            $totalClosingAmount += $runningAmount;
+        }
+
+        foreach ($itemPeriods as $periods) {
+            foreach ($periods as $movement) {
+                $totalInwardQuantity += $movement['inward_quantity'];
+                $totalInwardAmount += $movement['inward_amount'];
+                $totalOutwardQuantity += $movement['outward_quantity'];
+                $totalOutwardAmount += $movement['outward_amount'];
+            }
+        }
+
+        // Period → item ordering, so the UI can render the breakdown section by
+        // section and the exports keep the same order.
+        usort($rows, function (array $a, array $b) {
+            return [$a['_period_index'], $a['item_name']] <=> [$b['_period_index'], $b['item_name']];
+        });
+
+        foreach ($rows as &$row) {
+            unset($row['_period_index']);
+        }
+        unset($row);
+
+        return [
+            'period' => $period,
+            'from_date' => $from->toDateString(),
+            'to_date' => $to->toDateString(),
+            'periods' => $buckets,
+            'rows' => $rows,
+            'totals' => [
+                'opening_quantity' => round($totalOpeningQuantity, 4),
+                'opening_amount' => round($totalOpeningAmount, 2),
+                'inward_quantity' => round($totalInwardQuantity, 4),
+                'inward_amount' => round($totalInwardAmount, 2),
+                'outward_quantity' => round($totalOutwardQuantity, 4),
+                'outward_amount' => round($totalOutwardAmount, 2),
+                'closing_quantity' => round($totalClosingQuantity, 4),
+                'closing_amount' => round($totalClosingAmount, 2),
+            ],
+        ];
+    }
+
+    /**
+     * Filter choices for the periodic stock report — every stock item (with its
+     * unit), every godown (with its parent zone) and the zones themselves.
+     */
+    public function periodicStockReportOptions(): array
+    {
+        $items = StockItem::with('stock_unit:id,name,code,no_of_decimal_places')
+            ->get(['id', 'name', 'stock_unit_id'])
+            ->map(fn (StockItem $item) => [
+                'id' => $item->id,
+                'name' => $item->name,
+                'unit_code' => $item->stock_unit?->code,
+                'unit_name' => $item->stock_unit?->name,
+                'no_of_decimal_places' => (int) ($item->stock_unit?->no_of_decimal_places ?? 2),
+            ])
+            ->values()
+            ->toArray();
+
+        $godowns = Godown::query()
+            ->where('storage_unit_type', '!=', 'zone')
+            ->get(['id', 'name', 'parent_id'])
+            ->map(fn (Godown $godown) => [
+                'id' => $godown->id,
+                'name' => $godown->name,
+                'parent_id' => $godown->parent_id,
+            ])
+            ->values()
+            ->toArray();
+
+        $zones = Godown::query()
+            ->where('storage_unit_type', 'zone')
+            ->get(['id', 'name'])
+            ->map(fn (Godown $zone) => [
+                'id' => $zone->id,
+                'name' => $zone->name,
+            ])
+            ->values()
+            ->toArray();
+
+        return [
+            'items' => $items,
+            'godowns' => $godowns,
+            'zones' => $zones,
         ];
     }
 

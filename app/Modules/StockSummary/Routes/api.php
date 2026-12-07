@@ -23,6 +23,13 @@ Route::group(['middleware' => ['jwt.cookies']], function () {
     Route::get('/stock_summaries/batch_movements', [StockSummaryController::class, 'batch_movements']);
     Route::get('/stock_summaries/batch_lifeline', [StockSummaryController::class, 'batch_lifeline']);
     Route::get('/stock_summaries/missing_opening_voucher_batches', [StockSummaryController::class, 'missing_opening_voucher_batches']);
+
+    // Stock Report (weekly / monthly) — its own menu permission so it can be
+    // granted independently of the other stock reports.
+    Route::get('/stock_summaries/periodic_stock_report', [StockSummaryController::class, 'periodic_stock_report'])
+        ->middleware('feature.permission:STOCK_PERIODIC_REPORT_MENU_VIEW');
+    Route::get('/stock_summaries/periodic_stock_report_options', [StockSummaryController::class, 'periodic_stock_report_options'])
+        ->middleware('feature.permission:STOCK_PERIODIC_REPORT_MENU_VIEW');
     Route::get('/stock_summaries/purchase_order_outstanding', [StockSummaryController::class, 'purchase_order_outstanding']);
     Route::get('/stock_summaries/saleble_stock', [StockSummaryController::class, 'saleble_stock']);
     Route::get('/stock_summaries/sales_order_outstanding', [StockSummaryController::class, 'sales_order_outstanding']);
